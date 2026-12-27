@@ -177,7 +177,9 @@ def main():
                         print('Загрузка не начата: ' + (str(exc) if isinstance(exc,StudioUnavailable) else type(exc).__name__),file=sys.stderr)
                         sys.exit(1)
                     reported=False
-                    detail=f'Загрузка завершилась ошибкой {type(exc).__name__}; проверьте Studio перед повтором.'
+                    from .studio import StudioFormError
+                    reason=str(exc) if isinstance(exc,StudioFormError) else type(exc).__name__
+                    detail=f'Загрузка завершилась ошибкой: {reason}; проверьте Studio перед повтором.'
                 db.mark_uncertain(args.task_id,args.account,detail)
                 print(detail)
                 if not reported: sys.exit(1)

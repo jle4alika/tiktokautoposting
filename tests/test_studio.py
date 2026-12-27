@@ -54,3 +54,10 @@ def test_unconfirmed_click_raises_without_retry(page):
     page.locator('[data-e2e=post_video_button]').evaluate("el=>el.onclick=()=>window.clicked=(window.clicked||0)+1")
     with pytest.raises(ValueError,match='не подтвердил'): submit(page,'Текст\n#тег',slot,confirmation_timeout_ms=200)
     assert page.evaluate('window.clicked')==1
+
+
+def test_unconfirmed_dialog_is_reported_without_second_click(page):
+    slot=datetime.fromisoformat('2027-01-02T09:00:00+00:00');set_schedule(page,slot)
+    page.locator('[data-e2e=post_video_button]').evaluate("el=>el.onclick=()=>{window.clicked=(window.clicked||0)+1;let d=document.createElement('div');d.setAttribute('role','dialog');d.innerText='Confirmation required';document.body.appendChild(d)}")
+    with pytest.raises(ValueError,match='открыл диалог'): submit(page,'Текст\n#тег',slot,confirmation_timeout_ms=200)
+    assert page.evaluate('window.clicked')==1
