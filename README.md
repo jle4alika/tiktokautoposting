@@ -16,12 +16,14 @@ cd ~/tiktokautoposting
 python3.12 -m venv .venv
 .venv/bin/pip install -r requirements-server.txt
 .venv/bin/pip install --no-deps .
+sudo apt-get install -y libatomic1
+sudo .venv/bin/python -m playwright install-deps chromium
 .venv/bin/python -m playwright install chromium
 .venv/bin/weeek-tiktok init
 install -d -m 700 state state/cookies
 ```
 
-На минимальной Ubuntu сначала установите системную библиотеку `sudo apt-get install -y libatomic1`. Затем установите системные зависимости Chromium командой `sudo .venv/bin/python -m playwright install-deps chromium`. Перенесите защищённым каналом локальные `state/weeek_token`, `state/cookies/account1.txt`, `state/cookies/account2.txt`, а при переносе очереди — всю папку `state/` целиком, когда обработчик остановлен. У владельца должны быть права записи в `state`; ограничьте доступ: `chmod 700 state state/cookies` и `chmod 600 state/weeek_token state/cookies/*.txt`. Не добавляйте состояние, ключи или cookies в Git. Пути к видео в перенесённой очереди должны существовать на сервере; если они абсолютные, обновите их до запуска. Можно вместо файла установить `WEEEK_TOKEN` через защищённое окружение.
+Перенесите защищённым каналом локальные `state/weeek_token`, `state/cookies/account1.txt`, `state/cookies/account2.txt`, а при переносе очереди — всю папку `state/` целиком, когда обработчик остановлен. У владельца должны быть права записи в `state`; ограничьте доступ: `chmod 700 state state/cookies` и `chmod 600 state/weeek_token state/cookies/*.txt`. Не добавляйте состояние, ключи или cookies в Git. Пути к видео в перенесённой очереди должны существовать на сервере; если они абсолютные, обновите их до запуска. Можно вместо файла установить `WEEEK_TOKEN` через защищённое окружение.
 
 Проверьте подключение и очередь, не отправляя видео:
 
