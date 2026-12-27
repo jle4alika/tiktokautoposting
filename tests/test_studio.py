@@ -12,7 +12,7 @@ HTML='''<label><input type="radio" name="postSchedule" value="schedule">Schedule
 <div class="timepanel" style="display:none"><div role="listbox" aria-label="Hours"><button role="option" aria-label="Hours 12" onclick="document.getElementById('clock').textContent='12:00'">12</button></div>
 <div role="listbox" aria-label="Minutes"><button role="option" aria-label="Minutes 00">00</button></div></div>
 <div contenteditable="true" role="combobox"><div>Текст</div><div>#тег</div></div>
-<button data-e2e="post_video_button" onclick="window.clicked=(window.clicked||0)+1">Schedule</button>'''
+<button data-e2e="post_video_button" onclick="window.clicked=(window.clicked||0)+1;document.getElementById('result').textContent='Your video has been scheduled'">Schedule</button><div id="result" role="status"></div>'''
 
 @pytest.fixture
 def page():
@@ -47,3 +47,10 @@ def test_prepare_populates_caption_without_submitting(page,tmp_path):
     prepare_form(page,video,'Текст\n#тег',datetime.fromisoformat('2027-01-02T09:00:00+00:00'))
     assert page.locator('input[value="schedule"]').is_checked()
     assert page.evaluate('window.clicked||0')==0
+
+
+def test_unconfirmed_click_raises_without_retry(page):
+    slot=datetime.fromisoformat('2027-01-02T09:00:00+00:00');set_schedule(page,slot)
+    page.locator('[data-e2e=post_video_button]').evaluate("el=>el.onclick=()=>window.clicked=(window.clicked||0)+1")
+    with pytest.raises(ValueError,match='не подтвердил'): submit(page,'Текст\n#тег',slot,confirmation_timeout_ms=200)
+    assert page.evaluate('window.clicked')==1

@@ -77,7 +77,7 @@ def prepare_form(page,path,caption,slot):
     if _text(editor.inner_text())!=_text(caption): raise ValueError('Описание изменилось')
 
 
-def submit(page,caption,slot):
+def submit(page,caption,slot,confirmation_timeout_ms=60000):
     _verify_schedule(page,slot)
     editor=page.locator('div[contenteditable="true"][role="combobox"]').first
     if _text(editor.inner_text())!=_text(caption): raise ValueError('Описание изменилось')
@@ -85,4 +85,14 @@ def submit(page,caption,slot):
     if button.count()!=1 or _text(button.inner_text()).casefold() not in ('schedule','запланировать') or not button.is_enabled():
         raise ValueError('Нет однозначной активной кнопки планирования')
     button.click(timeout=10000)
-    return True  # remote outcome still requires independent verification
+    # Keep the browser alive until Studio acknowledges the click. A timeout or
+    # a confirmation dialog is ambiguous and must never trigger a retry.
+    try:
+        page.wait_for_function("""() => {
+            if (location.pathname.startsWith('/tiktokstudio/content')) return true;
+            const alerts = document.querySelectorAll('[role="status"], [role="alert"]');
+            return [...alerts].some(e => /your video (has been|is being) scheduled|video scheduled/i.test(e.innerText || ''));
+        }""",timeout=confirmation_timeout_ms)
+    except Exception as exc:
+        raise ValueError('TikTok не подтвердил планирование; проверьте Studio вручную') from exc
+    return True  # still uncertain until independently reconciled
