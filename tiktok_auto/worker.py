@@ -7,6 +7,23 @@ import sys
 from .core import ACCOUNTS, Store
 
 
+def select_ready_task(api, cfg, rows):
+    """Skip stale queued work; upload performs the same check again immediately before use."""
+    from .preflight import verify_job
+    seen=set()
+    for row in rows:
+        if row['status']!='pending' or row['task_id'] in seen:
+            continue
+        seen.add(row['task_id'])
+        try:
+            verify_job(api,cfg,row)
+        except ValueError:
+            print(f"Задача {row['task_id']}: очередь устарела или видео неоднозначно; пропущена до проверки WEEEK")
+            continue
+        return row['task_id']
+    return None
+
+
 def run(cfg, config_path):
     root=Path(cfg.get('state_dir','state')); root.mkdir(parents=True,exist_ok=True)
     with open(root/'worker.lock','a') as lock:
@@ -22,6 +39,12 @@ def run(cfg, config_path):
             rows=db.list()
             if any(row['status'] in ('uncertain','in_flight') for row in rows):
                 raise ValueError('Есть публикация с неизвестным результатом; проверьте TikTok Studio')
+            from .cli import client
+            api=client(cfg)
+            try: task=select_ready_task(api,cfg,rows)
+            finally: api.close()
+            if task is None:
+                print('Нет готовых к загрузке задач'); return
             if not all((root/'cookies'/f'{a}.txt').is_file() for a in ACCOUNTS):
                 raise ValueError('Сначала войдите в оба аккаунта TikTok')
             from .login import read_cookies
@@ -35,12 +58,7 @@ def run(cfg, config_path):
             for account in ACCOUNTS:
                 if cli('check-tiktok',account) != 0:
                     raise ValueError(f'{account}: TikTok Studio недоступен; отправка не начата')
-            tasks=[]
-            for row in rows:
-                if row['status']=='pending' and row['task_id'] not in tasks: tasks.append(row['task_id'])
-            if not tasks:
-                print('Нет ожидающих загрузки задач'); return
-            task=tasks[0]; now=datetime.now(timezone.utc)
+            now=datetime.now(timezone.utc)
             slot=db.replan_if_expired(task,now,cfg['times'])
             if slot-now>timedelta(days=10):
                 print('Слот пока за пределами горизонта TikTok'); return

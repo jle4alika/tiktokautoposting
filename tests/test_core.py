@@ -213,6 +213,9 @@ def test_worker_blocks_repeat_after_uncertain_result(tmp_path, monkeypatch):
             current.begin_upload(task,account); current.mark_uncertain(task,account,'verify'); current.close()
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(worker.subprocess,'run',fake_run)
+    import tiktok_auto.cli as cli_module
+    monkeypatch.setattr(cli_module,'client',lambda cfg:SimpleNamespace(close=lambda:None))
+    monkeypatch.setattr(worker,'select_ready_task',lambda api,cfg,rows:'1')
     cfg={'state_dir':str(root),'times':['08:00','12:00','20:00']}
     run(cfg,tmp_path/'config.json')
     assert commands.count('upload')==2
@@ -292,6 +295,9 @@ def test_worker_stops_before_upload_if_second_account_unavailable(tmp_path, monk
         command=args[args.index('--config')+2]; commands.append(command)
         return SimpleNamespace(returncode=1 if command=='check-tiktok' and args[-1]=='account2' else 0)
     monkeypatch.setattr(worker.subprocess,'run',fake_run)
+    import tiktok_auto.cli as cli_module
+    monkeypatch.setattr(cli_module,'client',lambda cfg:SimpleNamespace(close=lambda:None))
+    monkeypatch.setattr(worker,'select_ready_task',lambda api,cfg,rows:'1')
     with pytest.raises(ValueError,match='account2'): run({'state_dir':str(root),'times':['08:00','12:00','20:00']},tmp_path/'config.json')
     assert 'upload' not in commands
     db=Store(root/'queue.sqlite3'); assert {r['status'] for r in db.list()}=={'pending'}; db.close()
@@ -309,3 +315,27 @@ def test_daily_limit_counts_utc_instants_in_moscow_day():
     busy=[datetime.fromisoformat(s) for s in ('2026-12-26T22:00:00+00:00','2026-12-27T05:00:00+00:00','2026-12-27T09:00:00+00:00')]
     result=next_slot(now,busy)
     assert result.isoformat()=='2026-12-28T08:00:00+03:00'
+
+
+def test_worker_skips_stale_queued_tasks_but_keeps_later_valid_task(monkeypatch):
+    from tiktok_auto.worker import select_ready_task
+    import tiktok_auto.preflight as preflight
+    calls=[]
+    def verify(api,cfg,row):
+        calls.append(row['task_id'])
+        if row['task_id'] in ('removed','ambiguous'):
+            raise ValueError('not eligible')
+    monkeypatch.setattr(preflight,'verify_job',verify)
+    rows=[{'task_id':'removed','status':'pending'}, {'task_id':'removed','status':'pending'},
+          {'task_id':'ambiguous','status':'pending'}, {'task_id':'good','status':'pending'}]
+    assert select_ready_task(None,{},rows)=='good'
+    assert calls==['removed','ambiguous','good']
+
+def test_worker_does_not_hide_connectivity_failures(monkeypatch):
+    from tiktok_auto.worker import select_ready_task
+    import tiktok_auto.preflight as preflight
+    import httpx
+    def fail(api,cfg,row): raise httpx.ConnectError('offline')
+    monkeypatch.setattr(preflight,'verify_job',fail)
+    with pytest.raises(httpx.ConnectError):
+        select_ready_task(None,{},[{'task_id':'1','status':'pending'}])
