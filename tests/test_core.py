@@ -400,3 +400,17 @@ def test_preflight_rejects_changed_comment_even_when_video_id_matches(tmp_path,m
     monkeypatch.setattr(preflight,'select_comment_video',lambda *args:(82,{'id':'same','size':4}))
     row={'task_id':'1','comment_id':'81','video_id':'same','video_path':str(video)}
     with pytest.raises(ValueError,match='изменилось'):preflight.verify_job(api,{'project_id':4,'ready_board_id':12,'ready_column_id':48},row)
+
+
+def test_comment_selection_rejects_tied_video_timestamps():
+    from tiktok_auto.weeek_browser import resolve_video
+    comments=[{'id':1,'createdAt':'2026-12-28T12:00:00Z'},
+              {'id':2,'createdAt':'2026-12-28T15:00:00+03:00'}]
+    files=[{'id':'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'},
+           {'id':'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'}]
+    prefix='https://api.weeek.net/ws/123/files/'
+    sources={'1':[prefix+files[0]['id']],'2':[prefix+files[1]['id']]}
+    with pytest.raises(AmbiguousVideo,match='одинаковое время'):
+        resolve_video(comments,files,sources,123)
+    sources['2']=[]
+    assert resolve_video(comments,files,sources,123)==(1,files[0])

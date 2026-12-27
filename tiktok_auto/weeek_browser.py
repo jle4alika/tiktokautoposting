@@ -22,9 +22,14 @@ def resolve_video(comments, attachments, observed, workspace_id):
         dated.append((stamp,int(cid),observed[cid]))
     if set(observed)!={str(c.get('id','')) for c in comments}:
         raise ValueError('Список комментариев WEEEK не совпадает с API')
-    for _, cid, sources in sorted(dated,reverse=True):
+    with_video=[item for item in dated if item[2]]
+    if not with_video: return None
+    newest=max(item[0] for item in with_video)
+    selected=[item for item in with_video if item[0]==newest]
+    if len(selected)!=1:
+        raise AmbiguousVideo('Несколько комментариев с видео имеют одинаковое время')
+    for _, cid, sources in selected:
         if len(sources)>1: raise AmbiguousVideo(f'В комментарии {cid} несколько видео')
-        if not sources: continue
         u=urlparse(sources[0])
         match=re.fullmatch(r'/ws/(\d+)/files/([a-fA-F0-9-]+)',u.path)
         if u.scheme!='https' or u.hostname!='api.weeek.net' or not match or match[1]!=str(workspace_id):
