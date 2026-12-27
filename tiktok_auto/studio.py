@@ -98,8 +98,15 @@ def submit(page,caption,slot,confirmation_timeout_ms=60000):
             return [...alerts].some(e => /your video (has been|is being) scheduled|video scheduled/i.test(e.innerText || ''));
         }""",timeout=confirmation_timeout_ms)
     except Exception as exc:
-        dialogs=page.locator('[role=dialog]:visible').count()
-        message=('TikTok открыл диалог после нажатия; результат требует проверки' if dialogs else
+        dialogs=page.locator('[role=dialog]:visible')
+        consent=False
+        for i in range(dialogs.count()):
+            text=dialogs.nth(i).inner_text().casefold()
+            if 'faces' in text and 'voices' in text and 'agree' in text:
+                consent=True
+                break
+        message=('TikTok запросил согласие на обработку информации о лицах и голосах; решение принимает владелец аккаунта' if consent else
+                 'TikTok открыл диалог после нажатия; результат требует проверки' if dialogs.count() else
                  'TikTok не подтвердил планирование; проверьте Studio вручную')
         raise StudioFormError(message) from exc
     return True  # still uncertain until independently reconciled
