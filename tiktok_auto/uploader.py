@@ -2,6 +2,8 @@
 from contextlib import redirect_stdout, redirect_stderr
 from urllib.parse import urlsplit
 import os
+from pathlib import Path
+from datetime import datetime, timezone
 from .core import uploader_local_time
 
 STUDIO_UPLOAD='https://www.tiktok.com/tiktokstudio/upload'
@@ -64,8 +66,21 @@ def submit_video(cookies, path, caption, slot, factory=None, on_ready=None):
                 page=ctx.new_page()
                 require_studio(page)
                 if on_ready is not None: on_ready()
-                prepare_form(page,path,caption,slot)
-                return submit(page,caption,slot)
+                try:
+                    prepare_form(page,path,caption,slot)
+                    return submit(page,caption,slot)
+                except Exception:
+                    # Keep diagnostics private and never replace the original error.
+                    try:
+                        directory=Path('state/diagnostics')
+                        directory.mkdir(parents=True,exist_ok=True,mode=0o700)
+                        stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')
+                        image=page.screenshot(full_page=True,timeout=10000)
+                        fd=os.open(directory/f'studio-{stamp}.png',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                        with os.fdopen(fd,'wb') as out: out.write(image)
+                    except Exception:
+                        pass
+                    raise
             finally:
                 ctx.close(); browser.close()
     module=None
