@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 MOSCOW = ZoneInfo("Europe/Moscow")
 CAPTION = "Лучший хостинг по приемлимым ценам\n#хостинг #вдс #впс #хостингсайтов #hosting #vps #vds #minecrafthosting #майнкрафтхостинг"
 ACCOUNTS = ("account1", "account2")
+MAX_DAILY_POSTS = 3
 DEFAULT = {"workspace_id": 1017941, "project_id": 4, "ready_board_id": 12, "ready_column_id": 48,
            "published_board_id": 12, "published_column_id": 36,
            "times": ["08:00", "12:00", "20:00"], "timezone": "Europe/Moscow",
@@ -55,10 +56,19 @@ def next_slot(now, occupied, times=None, tz=MOSCOW, min_delay=timedelta(minutes=
     slots = sorted({time.fromisoformat(s) for s in (times or DEFAULT["times"])})
     if not slots:
         raise ValueError("Список времени пуст")
+    occupied = list(occupied)
+    if any(d.tzinfo is None for d in occupied):
+        raise ValueError("Занятые слоты должны содержать часовой пояс")
     busy = {d.astimezone(timezone.utc) for d in occupied}
+    counts = {}
+    for instant in busy:
+        day = instant.astimezone(tz).date()
+        counts[day] = counts.get(day, 0) + 1
     local = now.astimezone(tz)
     for i in range(3660):
         day = local.date() + timedelta(days=i)
+        if counts.get(day, 0) >= MAX_DAILY_POSTS:
+            continue
         for clock in slots:
             candidate = datetime.combine(day, clock, tzinfo=tz)
             if candidate.astimezone(timezone.utc) > (now + min_delay).astimezone(timezone.utc) and candidate.astimezone(timezone.utc) not in busy:

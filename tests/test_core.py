@@ -295,3 +295,17 @@ def test_worker_stops_before_upload_if_second_account_unavailable(tmp_path, monk
     with pytest.raises(ValueError,match='account2'): run({'state_dir':str(root),'times':['08:00','12:00','20:00']},tmp_path/'config.json')
     assert 'upload' not in commands
     db=Store(root/'queue.sqlite3'); assert {r['status'] for r in db.list()}=={'pending'}; db.close()
+
+
+def test_daily_limit_three_even_if_config_has_extra_times():
+    now=datetime.fromisoformat('2026-12-27T00:00:00+00:00')
+    busy=[datetime.fromisoformat(s) for s in ('2026-12-27T08:00:00+03:00','2026-12-27T12:00:00+03:00','2026-12-27T20:00:00+03:00')]
+    result=next_slot(now,busy,['08:00','12:00','16:00','20:00'])
+    assert result.isoformat()=='2026-12-28T08:00:00+03:00'
+
+
+def test_daily_limit_counts_utc_instants_in_moscow_day():
+    now=datetime.fromisoformat('2026-12-27T00:00:00+00:00')
+    busy=[datetime.fromisoformat(s) for s in ('2026-12-26T22:00:00+00:00','2026-12-27T05:00:00+00:00','2026-12-27T09:00:00+00:00')]
+    result=next_slot(now,busy)
+    assert result.isoformat()=='2026-12-28T08:00:00+03:00'
