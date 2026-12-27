@@ -1,0 +1,49 @@
+from datetime import datetime
+import pytest
+from tiktok_auto.studio import set_schedule,submit,prepare_form
+
+HTML='''<label><input type="radio" name="postSchedule" value="schedule">Schedule</label>
+<div id="date" role="combobox" aria-label="Select date" onclick="document.querySelector('.DatePicker__panel').style.display='block'">Dec 31, 2026</div>
+<div id="clock" role="combobox" aria-label="Select time" onclick="document.querySelector('.timepanel').style.display='block'">08:00</div>
+<div class="timezone-select"><input value="(GMT+3) Local Time"></div>
+<div class="DatePicker__panel" style="display:none"><span class="DatePicker__titleMonth">December</span><span class="DatePicker__titleYear">2026</span>
+<button aria-label="Next month" onclick="document.querySelector('.DatePicker__titleMonth').textContent='January';document.querySelector('.DatePicker__titleYear').textContent='2027'">next</button>
+<button class="DatePicker__day" data-outside="false" onclick="document.getElementById('date').textContent='Jan 2, 2027';document.querySelector('.DatePicker__panel').style.display='none'">2</button></div>
+<div class="timepanel" style="display:none"><div role="listbox" aria-label="Hours"><button role="option" aria-label="Hours 12" onclick="document.getElementById('clock').textContent='12:00'">12</button></div>
+<div role="listbox" aria-label="Minutes"><button role="option" aria-label="Minutes 00">00</button></div></div>
+<div contenteditable="true" role="combobox"><div>Текст</div><div>#тег</div></div>
+<button data-e2e="post_video_button" onclick="window.clicked=(window.clicked||0)+1">Schedule</button>'''
+
+@pytest.fixture
+def page():
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(headless=True); context=browser.new_context(timezone_id='Europe/Moscow')
+        page=context.new_page();page.set_content(HTML)
+        yield page
+        context.close();browser.close()
+
+
+def test_calendar_and_time_cross_year_and_single_click(page):
+    slot=datetime.fromisoformat('2027-01-02T09:00:00+00:00')
+    set_schedule(page,slot); assert submit(page,'Текст\n#тег',slot)
+    assert page.evaluate('window.clicked')==1
+
+
+def test_guard_refuses_wrong_caption_time_zone_and_post_now(page):
+    slot=datetime.fromisoformat('2027-01-02T09:00:00+00:00');set_schedule(page,slot)
+    with pytest.raises(ValueError): submit(page,'другое',slot)
+    page.locator('[data-e2e=post_video_button]').evaluate("el=>el.textContent='Post'")
+    with pytest.raises(ValueError): submit(page,'Текст\n#тег',slot)
+    page.locator('[data-e2e=post_video_button]').evaluate("el=>el.textContent='Schedule'")
+    page.locator('.timezone-select input').fill('(GMT+7) Local Time')
+    with pytest.raises(ValueError): submit(page,'Текст\n#тег',slot)
+    assert page.evaluate('window.clicked||0')==0
+
+
+def test_prepare_populates_caption_without_submitting(page,tmp_path):
+    page.set_content('<input type="file"><span>Uploaded（1MB）</span>'+HTML)
+    video=tmp_path/'clip.mp4';video.write_bytes(b'local test')
+    prepare_form(page,video,'Текст\n#тег',datetime.fromisoformat('2027-01-02T09:00:00+00:00'))
+    assert page.locator('input[value="schedule"]').is_checked()
+    assert page.evaluate('window.clicked||0')==0

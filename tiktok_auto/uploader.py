@@ -45,8 +45,31 @@ def check_session(cookies, factory=None):
 
 
 def submit_video(cookies, path, caption, slot, factory=None, on_ready=None):
+    if factory is None:
+        from playwright.sync_api import sync_playwright
+        from .studio import prepare_form, submit
+        options=browser_options()
+        launch={'headless':options['headless']}
+        if options['browser']=='chrome': launch['channel']='chrome'
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(**launch)
+            ctx=browser.new_context(locale='en-US',timezone_id='Europe/Moscow')
+            try:
+                adapted=[]
+                for cookie in cookies:
+                    item=dict(cookie)
+                    if 'expiry' in item: item['expires']=item.pop('expiry')
+                    adapted.append(item)
+                ctx.add_cookies(adapted)
+                page=ctx.new_page()
+                require_studio(page)
+                if on_ready is not None: on_ready()
+                prepare_form(page,path,caption,slot)
+                return submit(page,caption,slot)
+            finally:
+                ctx.close(); browser.close()
     module=None
-    factory_is_default = factory is None
+    factory_is_default = False
     if factory is None:
         import tiktok_uploader.upload as module
         factory=module.TikTokUploader

@@ -1,0 +1,88 @@
+"""TikTok Studio's current scheduling form; fail closed on unexpected UI."""
+from datetime import datetime
+import calendar
+import re
+from .core import MOSCOW
+
+
+def _text(value):
+    return '\n'.join(line.strip() for line in value.replace('\r\n','\n').replace('\xa0',' ').strip().split('\n'))
+
+
+def _fields(page):
+    date=page.get_by_role('combobox',name='Select date',exact=True)
+    clock=page.get_by_role('combobox',name='Select time',exact=True)
+    zone=page.locator('.timezone-select input')
+    return date,clock,zone
+
+
+def _verify_schedule(page,slot):
+    target=slot.astimezone(MOSCOW)
+    radio=page.locator('input[type="radio"][name="postSchedule"][value="schedule"]').first
+    date,clock,zone=_fields(page)
+    expected_date=f'{calendar.month_abbr[target.month]} {target.day}, {target.year}'
+    if not radio.is_checked() or date.inner_text().strip()!=expected_date or clock.inner_text().strip()!=target.strftime('%H:%M'):
+        raise ValueError('Дата, время или режим планирования в TikTok не совпадают')
+    if zone.input_value().strip()!='(GMT+3) Local Time':
+        raise ValueError('Не подтверждён московский часовой пояс TikTok')
+
+
+def set_schedule(page,slot):
+    if slot.tzinfo is None: raise ValueError('Время публикации должно включать часовой пояс')
+    target=slot.astimezone(MOSCOW)
+    if target.second or target.microsecond or target.minute%5: raise ValueError('Время должно быть кратно пяти минутам')
+    page.locator('label:has(input[type="radio"][name="postSchedule"][value="schedule"])').first.click(timeout=10000)
+    radio=page.locator('input[type="radio"][name="postSchedule"][value="schedule"]').first
+    if not radio.is_checked(): raise ValueError('Режим планирования не включён')
+    date,clock,_=_fields(page)
+    expected=f'{calendar.month_abbr[target.month]} {target.day}, {target.year}'
+    date.wait_for(state='visible',timeout=10000)
+    if date.inner_text().strip()!=expected:
+        date.click()
+        panel=page.locator('.DatePicker__panel:visible').first
+        panel.wait_for(state='visible',timeout=10000)
+        for _ in range(13):
+            month=panel.locator('.DatePicker__titleMonth').inner_text().strip().casefold()
+            year=int(panel.locator('.DatePicker__titleYear').inner_text().strip())
+            months={calendar.month_name[i].casefold():i for i in range(1,13)}
+            if month not in months: raise ValueError('Неизвестный месяц календаря TikTok')
+            offset=(target.year-year)*12+target.month-months[month]
+            if not offset: break
+            panel.get_by_role('button',name='Next month' if offset>0 else 'Previous month',exact=True).click()
+        else: raise ValueError('Не удалось выбрать месяц')
+        days=panel.locator('button.DatePicker__day[data-outside="false"]:not([disabled])').filter(has_text=re.compile(r'^'+str(target.day)+r'$'))
+        if days.count()!=1: raise ValueError('Дата в календаре недоступна или неоднозначна')
+        days.first.click()
+    if date.inner_text().strip()!=expected: raise ValueError('Дата в TikTok не совпала')
+    if clock.inner_text().strip()!=target.strftime('%H:%M'):
+        clock.click()
+        for label,value in (('Hours',target.strftime('%H')),('Minutes',target.strftime('%M'))):
+            option=page.get_by_role('listbox',name=label,exact=True).get_by_role('option',name=f'{label} {value}',exact=True)
+            if option.count()!=1: raise ValueError('Время в TikTok недоступно или неоднозначно')
+            option.scroll_into_view_if_needed(); option.click()
+        page.keyboard.press('Escape')
+    _verify_schedule(page,slot)
+
+
+def prepare_form(page,path,caption,slot):
+    page.locator('input[type=file]').first.set_input_files(str(path))
+    editor=page.locator('div[contenteditable="true"][role="combobox"]').first
+    editor.wait_for(state='visible',timeout=120000)
+    dismiss=page.get_by_role('button',name='Got it',exact=True)
+    if dismiss.count() and dismiss.first.is_visible(): dismiss.first.click()
+    editor.click(); page.keyboard.press('Control+A'); page.keyboard.insert_text(caption)
+    if _text(editor.inner_text())!=_text(caption): raise ValueError('Описание не совпадает')
+    page.get_by_text(re.compile(r'^Uploaded[（(]')).first.wait_for(state='visible',timeout=120000)
+    set_schedule(page,slot)
+    if _text(editor.inner_text())!=_text(caption): raise ValueError('Описание изменилось')
+
+
+def submit(page,caption,slot):
+    _verify_schedule(page,slot)
+    editor=page.locator('div[contenteditable="true"][role="combobox"]').first
+    if _text(editor.inner_text())!=_text(caption): raise ValueError('Описание изменилось')
+    button=page.locator('button[data-e2e="post_video_button"]')
+    if button.count()!=1 or _text(button.inner_text()).casefold() not in ('schedule','запланировать') or not button.is_enabled():
+        raise ValueError('Нет однозначной активной кнопки планирования')
+    button.click(timeout=10000)
+    return True  # remote outcome still requires independent verification
