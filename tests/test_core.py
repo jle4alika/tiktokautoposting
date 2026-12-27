@@ -339,3 +339,32 @@ def test_worker_does_not_hide_connectivity_failures(monkeypatch):
     monkeypatch.setattr(preflight,'verify_job',fail)
     with pytest.raises(httpx.ConnectError):
         select_ready_task(None,{},[{'task_id':'1','status':'pending'}])
+
+
+def test_retry_requires_audited_absence_and_never_resets_confirmed_post(tmp_path):
+    db=Store(tmp_path/'queue.sqlite3'); now=datetime.fromisoformat('2026-12-27T00:00:00+00:00')
+    db.enqueue('1','2','3','/video',now); db.begin_upload('1','account1'); db.mark_uncertain('1','account1','unknown')
+    with pytest.raises(ValueError): db.retry_after_verified_absence('1','account1','',now)
+    assert db.list()[0]['status']=='uncertain'
+    db.retry_after_verified_absence('1','account1','Проверен список Studio',now)
+    assert db.list()[0]['status']=='pending'
+    audit=db.db.execute('SELECT event,evidence FROM post_audit').fetchall()
+    assert len(audit)==1 and audit[0]['event']=='verified_absent_retry'
+    db.begin_upload('1','account1'); db.mark_uncertain('1','account1','unknown'); db.confirm('1','account1','scheduled','post1')
+    with pytest.raises(ValueError): db.retry_after_verified_absence('1','account1','проверено',now)
+    assert len(db.db.execute('SELECT id FROM post_audit').fetchall())==1
+    db.close()
+
+def test_retry_rejects_unresolved_other_account_and_expired_confirmed_slot(tmp_path):
+    db=Store(tmp_path/'queue.sqlite3'); now=datetime.fromisoformat('2026-12-27T00:00:00+00:00')
+    slot=datetime.fromisoformat(db.enqueue('1','2','3','/video',now))
+    for account in ('account1','account2'):
+        db.begin_upload('1',account); db.mark_uncertain('1',account,'unknown')
+    with pytest.raises(ValueError,match='второго аккаунта'):
+        db.retry_after_verified_absence('1','account1','проверено',now)
+    db.confirm('1','account2','scheduled','post2')
+    with pytest.raises(ValueError,match='время второго аккаунта|Время второго аккаунта'):
+        db.retry_after_verified_absence('1','account1','проверено',slot)
+    assert db.list()[0]['status']=='uncertain'
+    assert not db.db.execute('SELECT id FROM post_audit').fetchall()
+    db.close()

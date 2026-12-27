@@ -37,6 +37,10 @@ def main():
     add.add_argument('task_id'); add.add_argument('comment_id'); add.add_argument('video_id'); add.add_argument('path')
     upload=sub.add_parser('upload',help='Запустить экспериментальную загрузку одного ролика')
     upload.add_argument('task_id'); upload.add_argument('account',choices=ACCOUNTS); upload.add_argument('--cookies')
+    retry=sub.add_parser('retry-absent',help='Разрешить повтор после ручной проверки отсутствия поста')
+    retry.add_argument('task_id'); retry.add_argument('account',choices=ACCOUNTS)
+    retry.add_argument('--checked-studio',action='store_true',required=True)
+    retry.add_argument('--evidence',required=True,help='Краткое описание ручной проверки')
     confirm=sub.add_parser('confirm',help='Подтвердить состояние после проверки в TikTok Studio')
     confirm.add_argument('task_id'); confirm.add_argument('account',choices=ACCOUNTS); confirm.add_argument('status',choices=['scheduled','published']); confirm.add_argument('--remote-id',required=True)
     args=parser.parse_args()
@@ -146,6 +150,9 @@ def main():
                 if not p.is_file(): raise ValueError('Нужен файл видео')
                 slot=db.enqueue(args.task_id,args.comment_id,args.video_id,p,datetime.now(timezone.utc),cfg['times'])
                 print(f'Добавлено: {datetime.fromisoformat(slot).astimezone(MOSCOW)}')
+            elif args.command=='retry-absent':
+                db.retry_after_verified_absence(args.task_id,args.account,args.evidence,datetime.now(timezone.utc))
+                print('Проверка записана; задача возвращена в очередь. При необходимости время будет выбрано заново.')
             elif args.command=='confirm':
                 db.confirm(args.task_id,args.account,args.status,args.remote_id)
                 print('Статус сохранён.' + (' Можно переносить задачу после проверки WEEEK.' if db.ready_to_move(args.task_id) else ''))

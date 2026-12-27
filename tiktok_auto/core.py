@@ -97,6 +97,11 @@ class Store:
           task_id TEXT NOT NULL REFERENCES jobs(task_id), account TEXT NOT NULL,
           status TEXT NOT NULL CHECK(status IN ('pending','in_flight','uncertain','scheduled','published')),
           remote_id TEXT, detail TEXT, PRIMARY KEY(task_id, account));
+        CREATE TABLE IF NOT EXISTS post_audit (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
+          account TEXT NOT NULL, event TEXT NOT NULL, evidence TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(task_id,account) REFERENCES posts(task_id,account));
         ''')
         self.db.commit()
     def close(self): self.db.close()
@@ -147,6 +152,30 @@ class Store:
     def recover(self):
         with self.db:
             self.db.execute("UPDATE posts SET status='uncertain',detail='Процесс прерван во время загрузки; проверьте TikTok Studio' WHERE status='in_flight'")
+    def retry_after_verified_absence(self, task, account, evidence, now):
+        """Record an operator's explicit absence check before allowing one retry."""
+        if not isinstance(evidence,str) or not evidence.strip() or len(evidence)>500:
+            raise ValueError('Укажите краткое описание проверки TikTok Studio')
+        if now.tzinfo is None:
+            raise ValueError('Время проверки должно содержать часовой пояс')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            job=self.db.execute('SELECT slot_utc,moved FROM jobs WHERE task_id=?',(str(task),)).fetchone()
+            rows=self.db.execute('SELECT account,status FROM posts WHERE task_id=?',(str(task),)).fetchall()
+            if not job or job['moved'] or len(rows)!=2 or {r['account'] for r in rows}!=set(ACCOUNTS):
+                raise ValueError('Задача недоступна для повторной отправки')
+            current=next((r for r in rows if r['account']==account),None)
+            if not current or current['status']!='uncertain':
+                raise ValueError('Повтор разрешён только для статуса uncertain')
+            other=next(r for r in rows if r['account']!=account)
+            if other['status'] in ('uncertain','in_flight'):
+                raise ValueError('Сначала проверьте результат второго аккаунта')
+            slot=datetime.fromisoformat(job['slot_utc'])
+            if other['status'] in ('scheduled','published') and slot<=now.astimezone(timezone.utc)+timedelta(minutes=20):
+                raise ValueError('Время второго аккаунта уже прошло: требуется ручная сверка')
+            self.db.execute("INSERT INTO post_audit(task_id,account,event,evidence,created_at) VALUES (?,?,?,?,?)",
+                            (str(task),account,'verified_absent_retry',evidence.strip(),now.astimezone(timezone.utc).isoformat()))
+            self.db.execute("UPDATE posts SET status='pending',remote_id=NULL,detail=NULL WHERE task_id=? AND account=? AND status='uncertain'",(str(task),account))
     def confirm(self, task, account, status, remote_id):
         if status not in ('scheduled','published') or not remote_id.strip():
             raise ValueError("Нужны статус и идентификатор публикации")
