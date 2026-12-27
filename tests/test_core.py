@@ -368,3 +368,19 @@ def test_retry_rejects_unresolved_other_account_and_expired_confirmed_slot(tmp_p
     assert db.list()[0]['status']=='uncertain'
     assert not db.db.execute('SELECT id FROM post_audit').fetchall()
     db.close()
+
+
+def test_worker_rejects_same_account_even_with_different_session_cookies():
+    from tiktok_auto.worker import ensure_distinct_cookie_accounts
+    def cookies(sid,uid):
+        return [{'name':'sessionid','value':sid},{'name':'uid_tt','value':uid}]
+    with pytest.raises(ValueError,match='одному аккаунту'):
+        ensure_distinct_cookie_accounts([cookies('session-a','same-user'),cookies('session-b','same-user')])
+    ensure_distinct_cookie_accounts([cookies('session-a','user-a'),cookies('session-b','user-b')])
+    # Absence of optional identifiers must not be interpreted as proof of identity.
+    ensure_distinct_cookie_accounts([[{'name':'sessionid','value':'session-a'}],[{'name':'sessionid','value':'session-b'}]])
+
+def test_worker_rejects_ambiguous_session_cookies():
+    from tiktok_auto.worker import ensure_distinct_cookie_accounts
+    with pytest.raises(ValueError,match='Неоднозначные'):
+        ensure_distinct_cookie_accounts([[{'name':'sessionid','value':'a'},{'name':'sessionid','value':'b'}], [{'name':'sessionid','value':'c'}]])

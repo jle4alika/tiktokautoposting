@@ -7,6 +7,23 @@ import sys
 from .core import ACCOUNTS, Store
 
 
+def ensure_distinct_cookie_accounts(cookies_by_account):
+    """Reject matching identifiers; different cookies alone do not prove identity."""
+    if len(cookies_by_account)!=2:
+        raise ValueError('Нужны две сессии TikTok')
+    for key in ('sessionid','uid_tt','uid_tt_ss'):
+        values=[]
+        for cookies in cookies_by_account:
+            matched={c.get('value') for c in cookies if c.get('name')==key and c.get('value')}
+            if len(matched)>1:
+                raise ValueError('Неоднозначные cookies TikTok: проверьте сессии')
+            values.append(next(iter(matched),None))
+        if key=='sessionid' and not all(values):
+            raise ValueError('В одном из аккаунтов нет sessionid')
+        if all(values) and values[0]==values[1]:
+            raise ValueError('Похоже, оба файла принадлежат одному аккаунту TikTok')
+
+
 def select_ready_task(api, cfg, rows):
     """Skip stale queued work; upload performs the same check again immediately before use."""
     from .preflight import verify_job
@@ -48,12 +65,8 @@ def run(cfg, config_path):
             if not all((root/'cookies'/f'{a}.txt').is_file() for a in ACCOUNTS):
                 raise ValueError('Сначала войдите в оба аккаунта TikTok')
             from .login import read_cookies
-            session_ids=[]
-            for account in ACCOUNTS:
-                cookies=read_cookies(root/'cookies'/f'{account}.txt')
-                session_ids.append(next(c['value'] for c in cookies if c['name']=='sessionid'))
-            if session_ids[0]==session_ids[1]:
-                raise ValueError('В обоих файлах одна и та же сессия TikTok')
+            cookies_by_account=[read_cookies(root/'cookies'/f'{account}.txt') for account in ACCOUNTS]
+            ensure_distinct_cookie_accounts(cookies_by_account)
             # Check both accounts before either submission to reduce partial batches.
             for account in ACCOUNTS:
                 if cli('check-tiktok',account) != 0:
