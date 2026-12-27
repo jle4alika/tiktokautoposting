@@ -1,0 +1,11 @@
+[Unit]
+Description=WEEEK to TikTok queue worker
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/tiktokautoposting
+Environment=TZ=Europe/Moscow
+Environment=TIKTOK_BROWSER=chromium
+Environment=TIKTOK_HEADLESS=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/tiktokautoposting/.venv/bin/weeek-tiktok run

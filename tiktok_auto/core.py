@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+from datetime import datetime, time, timedelta, timezone
+from pathlib import Path
+import json
+import sqlite3
+from zoneinfo import ZoneInfo
+
+MOSCOW = ZoneInfo("Europe/Moscow")
+CAPTION = "Лучший хостинг по приемлимым ценам\n#хостинг #вдс #впс #хостингсайтов #hosting #vps #vds #minecrafthosting #майнкрафтхостинг"
+ACCOUNTS = ("account1", "account2")
+DEFAULT = {"workspace_id": 1017941, "project_id": 4, "ready_board_id": 12, "ready_column_id": 48,
+           "published_board_id": 12, "published_column_id": 36,
+           "times": ["08:00", "12:00", "20:00"], "timezone": "Europe/Moscow",
+           "caption": CAPTION, "accounts": list(ACCOUNTS), "state_dir": "state"}
+
+class AmbiguousVideo(ValueError):
+    pass
+
+def latest_video(comments):
+    """Accept only explicit attachment lists; don't guess about unknown response shapes."""
+    dated = []
+    for c in comments:
+        stamp = c.get("createdAt") or c.get("created_at")
+        if not stamp or not c.get("id"):
+            raise ValueError("Комментарий без id или даты; формат ответа WEEEK требует проверки")
+        try:
+            dt = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("Непонятная дата комментария") from exc
+        if dt.tzinfo is None:
+            raise ValueError("Дата комментария без часового пояса")
+        files = c.get("attachments", c.get("files", []))
+        if not isinstance(files, list):
+            raise ValueError("Неизвестный формат вложений WEEEK")
+        videos = []
+        for f in files:
+            if not isinstance(f, dict):
+                raise ValueError("Неизвестный формат вложения WEEEK")
+            mime = str(f.get("mimeType") or f.get("mime_type") or f.get("contentType") or "").lower()
+            name = str(f.get("name") or f.get("filename") or "").lower()
+            if mime.startswith("video/") or name.endswith((".mp4", ".mov", ".webm", ".m4v")):
+                videos.append(f)
+        dated.append((dt, str(c["id"]), c, videos))
+    for _, _, comment, videos in sorted(dated, key=lambda x: (x[0], x[1]), reverse=True):
+        if len(videos) > 1:
+            raise AmbiguousVideo("В последнем комментарии с видео несколько файлов")
+        if videos:
+            return comment, videos[0]
+    return None
+
+def next_slot(now, occupied, times=None, tz=MOSCOW, min_delay=timedelta(minutes=20)):
+    if now.tzinfo is None:
+        raise ValueError("now должен содержать часовой пояс")
+    slots = sorted({time.fromisoformat(s) for s in (times or DEFAULT["times"])})
+    if not slots:
+        raise ValueError("Список времени пуст")
+    busy = {d.astimezone(timezone.utc) for d in occupied}
+    local = now.astimezone(tz)
+    for i in range(3660):
+        day = local.date() + timedelta(days=i)
+        for clock in slots:
+            candidate = datetime.combine(day, clock, tzinfo=tz)
+            if candidate.astimezone(timezone.utc) > (now + min_delay).astimezone(timezone.utc) and candidate.astimezone(timezone.utc) not in busy:
+                return candidate
+    raise ValueError("Не найден свободный слот")
+
+def uploader_local_time(slot):
+    """Version 1.2.0 interprets a naive datetime in the host local timezone."""
+    if slot.tzinfo is None:
+        raise ValueError("slot должен содержать часовой пояс")
+    return slot.astimezone().replace(tzinfo=None)
+
+class Store:
+    def __init__(self, path):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, timeout=30)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.executescript('''
+        CREATE TABLE IF NOT EXISTS jobs (
+          task_id TEXT PRIMARY KEY, comment_id TEXT NOT NULL, video_id TEXT NOT NULL,
+          video_path TEXT NOT NULL, slot_utc TEXT NOT NULL UNIQUE,
+          moved INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS posts (
+          task_id TEXT NOT NULL REFERENCES jobs(task_id), account TEXT NOT NULL,
+          status TEXT NOT NULL CHECK(status IN ('pending','in_flight','uncertain','scheduled','published')),
+          remote_id TEXT, detail TEXT, PRIMARY KEY(task_id, account));
+        ''')
+        self.db.commit()
+    def close(self): self.db.close()
+    def enqueue(self, task_id, comment_id, video_id, video_path, now, times=None):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            existing = self.db.execute("SELECT slot_utc FROM jobs WHERE task_id=?", (str(task_id),)).fetchone()
+            if existing:
+                return existing[0]
+            occupied = [datetime.fromisoformat(r[0]) for r in self.db.execute("SELECT slot_utc FROM jobs")]
+            slot = next_slot(now, occupied, times).astimezone(timezone.utc).isoformat()
+            self.db.execute("INSERT INTO jobs(task_id,comment_id,video_id,video_path,slot_utc,created_at) VALUES (?,?,?,?,?,?)", (str(task_id),str(comment_id),str(video_id),str(video_path),slot,now.astimezone(timezone.utc).isoformat()))
+            self.db.executemany("INSERT INTO posts(task_id,account,status) VALUES (?,?,'pending')", [(str(task_id), a) for a in ACCOUNTS])
+            return slot
+    def list(self):
+        return [dict(row) for row in self.db.execute("SELECT jobs.*,posts.account,posts.status,posts.remote_id,posts.detail FROM jobs JOIN posts USING(task_id) ORDER BY slot_utc, account")]
+    def refresh_video(self, task, video_id, video_path):
+        """Change video only while both accounts have never been attempted."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            rows=self.db.execute("SELECT account,status FROM posts WHERE task_id=?",(str(task),)).fetchall()
+            if len(rows)!=2 or {r['account'] for r in rows}!=set(ACCOUNTS) or any(r['status']!='pending' for r in rows):
+                raise ValueError('Видео изменилось после начала отправки: нужна ручная проверка')
+            self.db.execute("UPDATE jobs SET comment_id=?,video_id=?,video_path=? WHERE task_id=?",('attachment',str(video_id),str(video_path),str(task)))
+    def replan_if_expired(self, task, now, times=None):
+        """Move a stale slot only when neither account has been attempted."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            job=self.db.execute("SELECT slot_utc FROM jobs WHERE task_id=?",(str(task),)).fetchone()
+            if not job: raise ValueError('Задача не найдена')
+            slot=datetime.fromisoformat(job['slot_utc'])
+            if slot > now.astimezone(timezone.utc)+timedelta(minutes=20): return slot
+            posts=self.db.execute("SELECT status FROM posts WHERE task_id=?",(str(task),)).fetchall()
+            if len(posts)!=2 or any(p['status']!='pending' for p in posts):
+                raise ValueError('Время прошло после начала загрузки: нужна проверка вручную')
+            busy=[datetime.fromisoformat(r[0]) for r in self.db.execute("SELECT slot_utc FROM jobs WHERE task_id<>?",(str(task),))]
+            slot=next_slot(now,busy,times).astimezone(timezone.utc)
+            self.db.execute("UPDATE jobs SET slot_utc=? WHERE task_id=?",(slot.isoformat(),str(task)))
+            return slot
+    def begin_upload(self, task, account):
+        with self.db:
+            cur = self.db.execute("UPDATE posts SET status='in_flight',detail=NULL WHERE task_id=? AND account=? AND status='pending'", (str(task),account))
+            if cur.rowcount != 1: raise ValueError("Публикация не ожидает загрузки")
+    def mark_uncertain(self, task, account, detail):
+        with self.db:
+            cur=self.db.execute("UPDATE posts SET status='uncertain',detail=? WHERE task_id=? AND account=? AND status='in_flight'", (detail,str(task),account))
+            if cur.rowcount != 1: raise ValueError("Неверный переход статуса")
+    def recover(self):
+        with self.db:
+            self.db.execute("UPDATE posts SET status='uncertain',detail='Процесс прерван во время загрузки; проверьте TikTok Studio' WHERE status='in_flight'")
+    def confirm(self, task, account, status, remote_id):
+        if status not in ('scheduled','published') or not remote_id.strip():
+            raise ValueError("Нужны статус и идентификатор публикации")
+        allowed = ('uncertain',) if status == 'scheduled' else ('uncertain','scheduled')
+        with self.db:
+            cur = self.db.execute("UPDATE posts SET status=?,remote_id=?,detail=NULL WHERE task_id=? AND account=? AND status IN (%s)" % ','.join('?'*len(allowed)), (status,remote_id,str(task),account,*allowed))
+            if cur.rowcount != 1: raise ValueError("Неверный переход статуса")
+    def mark_moved(self, task):
+        if not self.ready_to_move(task): raise ValueError("Публикации не подтверждены")
+        with self.db:
+            self.db.execute("UPDATE jobs SET moved=1 WHERE task_id=?",(str(task),))
+    def ready_to_move(self, task):
+        rows = self.db.execute("SELECT account,status FROM posts WHERE task_id=?",(str(task),)).fetchall()
+        return len(rows)==2 and {r['account'] for r in rows}==set(ACCOUNTS) and all(r['status']=='published' for r in rows)
+
+def load_config(path):
+    with open(path, encoding='utf-8') as f: cfg=json.load(f)
+    cfg.setdefault('workspace_id', 1017941)
+    if cfg.get('accounts') != list(ACCOUNTS): raise ValueError('Нужны account1 и account2')
+    if cfg.get('timezone') != 'Europe/Moscow': raise ValueError('Поддерживается Europe/Moscow')
+    return cfg

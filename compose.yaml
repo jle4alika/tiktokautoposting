@@ -1,0 +1,12 @@
+services:
+  planner:
+    build: .
+    init: true
+    user: "${APP_UID:-10001}:${APP_GID:-10001}"
+    environment:
+      TZ: Europe/Moscow
+      TIKTOK_BROWSER: chromium
+      TIKTOK_HEADLESS: "1"
+    volumes:
+      - ./config.json:/app/config.json:ro
+      - ./state:/app/state
