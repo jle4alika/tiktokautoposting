@@ -118,14 +118,14 @@ class Store:
             return slot
     def list(self):
         return [dict(row) for row in self.db.execute("SELECT jobs.*,posts.account,posts.status,posts.remote_id,posts.detail FROM jobs JOIN posts USING(task_id) ORDER BY slot_utc, account")]
-    def refresh_video(self, task, video_id, video_path):
+    def refresh_video(self, task, video_id, video_path, comment_id="attachment"):
         """Change video only while both accounts have never been attempted."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             rows=self.db.execute("SELECT account,status FROM posts WHERE task_id=?",(str(task),)).fetchall()
             if len(rows)!=2 or {r['account'] for r in rows}!=set(ACCOUNTS) or any(r['status']!='pending' for r in rows):
                 raise ValueError('Видео изменилось после начала отправки: нужна ручная проверка')
-            self.db.execute("UPDATE jobs SET comment_id=?,video_id=?,video_path=? WHERE task_id=?",('attachment',str(video_id),str(video_path),str(task)))
+            self.db.execute("UPDATE jobs SET comment_id=?,video_id=?,video_path=? WHERE task_id=?",(str(comment_id),str(video_id),str(video_path),str(task)))
     def replan_if_expired(self, task, now, times=None):
         """Move a stale slot only when neither account has been attempted."""
         with self.db:

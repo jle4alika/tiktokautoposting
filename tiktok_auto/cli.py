@@ -67,8 +67,7 @@ def main():
             browser_login(state(cfg))
             return
         if args.command=='prepare':
-            from .weeek_browser import download_video
-            from .attachment_match import latest_attachment
+            from .weeek_browser import download_video, select_comment_video
             api=client(cfg); db=Store(state(cfg)/'queue.sqlite3')
             failed=False
             try:
@@ -78,10 +77,15 @@ def main():
                     try:
                         from uuid import UUID
                         details=api.client.get(f'/tm/tasks/{int(tid)}'); details.raise_for_status()
-                        attachment=latest_attachment(details.json()['task'].get('attachments',[]))
-                        if not attachment:
-                            print(f'Задача {tid}: видео нет'); continue
+                        selected=select_comment_video(api,cfg,tid,details.json()['task'])
+                        if not selected:
+                            print(f'Задача {tid}: видео в комментариях нет'); continue
+                        comment_id,attachment=selected
                         if tid in queued and str(attachment['id'])==queued[tid]['video_id']:
+                            if str(comment_id)!=queued[tid]['comment_id']:
+                                statuses=[r['status'] for r in db.list() if r['task_id']==tid]
+                                if len(statuses)==2 and all(status=='pending' for status in statuses):
+                                    db.refresh_video(tid,attachment['id'],queued[tid]['video_path'],comment_id)
                             continue
                         file_id=str(UUID(str(attachment['id'])))
                         suffix=Path(attachment['name']).suffix.lower()
@@ -93,10 +97,10 @@ def main():
                                 raise ValueError('Видео изменилось после начала отправки: нужна ручная проверка')
                         download_video(api,attachment,cfg['workspace_id'],dest)
                         if tid in queued:
-                            db.refresh_video(tid,file_id,dest)
+                            db.refresh_video(tid,file_id,dest,comment_id)
                             print(f'Задача {tid}: очередь обновлена до последнего видео')
                         else:
-                            slot=db.enqueue(tid,'attachment',file_id,dest,datetime.now(timezone.utc),cfg['times'])
+                            slot=db.enqueue(tid,comment_id,file_id,dest,datetime.now(timezone.utc),cfg['times'])
                             print(f'Задача {tid}: добавлена на {datetime.fromisoformat(slot).astimezone(MOSCOW)}')
                     except AmbiguousVideo as exc:
                         print(f'Задача {tid}: {exc}',file=sys.stderr)
@@ -118,11 +122,12 @@ def main():
                     print(f'WEEEK: подключено, найдено задач: {len(tasks)}')
                     print('TikTok и API вложений не проверены.')
                 else:
-                    from .attachment_match import latest_attachment
+                    from .weeek_browser import select_comment_video
                     for task in tasks:
                         details=api.client.get(f"/tm/tasks/{int(task['id'])}"); details.raise_for_status()
                         try:
-                            video=latest_attachment(details.json()['task'].get('attachments',[]))
+                            selected=select_comment_video(api,cfg,task['id'],details.json()['task'])
+                            video=selected[1] if selected else None
                             print(f"Задача {task['id']}: " + (f"последнее видео: {video['name']} ({video['createdAt']})" if video else 'нет видео'))
                         except AmbiguousVideo as exc:
                             print(f"Задача {task['id']}: {exc}")

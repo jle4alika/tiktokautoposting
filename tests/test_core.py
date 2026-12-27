@@ -86,6 +86,7 @@ def test_resolve_ui_video_against_real_weeek_structure():
     observed={'65':[prefix+attachments[0]['id']],'81':[prefix+attachments[1]['id']],'90':[]}
     assert resolve_video(comments,attachments,observed,1017941)==(81,attachments[1])
     with pytest.raises(ValueError): resolve_video(comments,attachments,{'65':[]},1017941)
+    with pytest.raises(ValueError): resolve_video(comments,attachments,{**observed,'999':[]},1017941)
     observed['81'].append(prefix+attachments[0]['id'])
     with pytest.raises(AmbiguousVideo): resolve_video(comments,attachments,observed,1017941)
 
@@ -154,8 +155,10 @@ def test_replan_expired_only_before_either_attempt(tmp_path):
     with pytest.raises(ValueError): db.replan_if_expired('1',changed+timedelta(hours=1))
     db.close()
 
-def test_preflight_rejects_moved_or_changed_video(tmp_path):
+def test_preflight_rejects_moved_or_changed_video(tmp_path, monkeypatch):
     from tiktok_auto.preflight import verify_job
+    import tiktok_auto.preflight as preflight
+    monkeypatch.setattr(preflight,'select_comment_video',lambda api,cfg,task_id,task:(81,task['attachments'][0]))
     cfg={'project_id':4,'ready_board_id':12,'ready_column_id':48}
     loc={'projectId':4,'boardId':12,'boardColumnId':48}
     attachment={'id':'abc','creatorId':'a','createdAt':'2026-01-01T10:00:00Z','url':'https://api.weeek.net/file','size':4,'name':'video.mp4'}
@@ -384,3 +387,16 @@ def test_worker_rejects_ambiguous_session_cookies():
     from tiktok_auto.worker import ensure_distinct_cookie_accounts
     with pytest.raises(ValueError,match='Неоднозначные'):
         ensure_distinct_cookie_accounts([[{'name':'sessionid','value':'a'},{'name':'sessionid','value':'b'}], [{'name':'sessionid','value':'c'}]])
+
+
+def test_preflight_rejects_changed_comment_even_when_video_id_matches(tmp_path,monkeypatch):
+    import tiktok_auto.preflight as preflight
+    video=tmp_path/'v.mp4';video.write_bytes(b'1234')
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return {'task':{'locations':[{'projectId':4,'boardId':12,'boardColumnId':48}]}}
+    from types import SimpleNamespace
+    api=SimpleNamespace(client=SimpleNamespace(get=lambda url:Response()))
+    monkeypatch.setattr(preflight,'select_comment_video',lambda *args:(82,{'id':'same','size':4}))
+    row={'task_id':'1','comment_id':'81','video_id':'same','video_path':str(video)}
+    with pytest.raises(ValueError,match='изменилось'):preflight.verify_job(api,{'project_id':4,'ready_board_id':12,'ready_column_id':48},row)

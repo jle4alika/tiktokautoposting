@@ -1,6 +1,6 @@
 """Fail closed if a queued WEEEK task or its video has changed."""
 from pathlib import Path
-from .attachment_match import latest_attachment
+from .weeek_browser import select_comment_video
 
 
 def verify_job(api, cfg, row):
@@ -17,9 +17,10 @@ def verify_job(api, cfg, row):
         item.get('boardColumnId')==cfg['ready_column_id'] for item in locations
     ):
         raise ValueError('Задача больше не находится в «Готово»')
-    found=latest_attachment(task.get('attachments',[]))
-    if not found or str(found['id'])!=row['video_id']:
+    selected=select_comment_video(api,cfg,task_id,task)
+    if not selected or str(selected[0])!=row['comment_id'] or str(selected[1]['id'])!=row['video_id']:
         raise ValueError('Последнее видео изменилось; нужна повторная подготовка')
+    found=selected[1]
     video=Path(row['video_path'])
     if not video.is_file() or video.stat().st_size != int(found['size']):
         raise ValueError('Локальный файл видео отсутствует или имеет неверный размер')

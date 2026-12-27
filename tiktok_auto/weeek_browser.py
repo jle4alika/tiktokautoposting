@@ -20,6 +20,8 @@ def resolve_video(comments, attachments, observed, workspace_id):
         stamp=datetime.fromisoformat(c['createdAt'].replace('Z','+00:00'))
         if stamp.tzinfo is None: raise ValueError('У комментария нет часового пояса')
         dated.append((stamp,int(cid),observed[cid]))
+    if set(observed)!={str(c.get('id','')) for c in comments}:
+        raise ValueError('Список комментариев WEEEK не совпадает с API')
     for _, cid, sources in sorted(dated,reverse=True):
         if len(sources)>1: raise AmbiguousVideo(f'В комментарии {cid} несколько видео')
         if not sources: continue
@@ -32,6 +34,14 @@ def resolve_video(comments, attachments, observed, workspace_id):
         return cid, files[fid]
     return None
 
+
+
+def select_comment_video(api,cfg,task_id,task):
+    """Use comment UI identity and API metadata; never guess associations from timestamps."""
+    comments=api.comments(task_id)
+    if not comments: return None
+    observed=read_comments_from_ui(Path(cfg.get('state_dir','state')),cfg['workspace_id'],task_id)
+    return resolve_video(comments,task.get('attachments',[]),observed,cfg['workspace_id'])
 
 def browser_login(root):
     from playwright.sync_api import sync_playwright
