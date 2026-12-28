@@ -121,6 +121,8 @@ def submit(page,caption,slot,confirmation_timeout_ms=60000):
             agree=dialog.get_by_role('button',name=label)
             if agree.count()!=1:
                 agree=dialog.get_by_text(label,exact=True)
+            if agree.count()!=1:
+                agree=dialog.get_by_role('button',name='Continue',exact=True)
             if consent_clicked or agree.count()!=1 or not agree.is_visible() or not agree.is_enabled():
                 counts=dialog.evaluate(r'''d => {
                     const nodes=[...d.querySelectorAll('*')];
