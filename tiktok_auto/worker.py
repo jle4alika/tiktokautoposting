@@ -96,5 +96,7 @@ def run(cfg, config_path):
                 current=next(r for r in db.list() if r['task_id']==task and r['account']==account)
                 if current['status']!='scheduled':
                     print(f'{account}: ожидание подтверждения Studio; повторная отправка запрещена');return
+            if cli('move-published') != 0:
+                raise ValueError('Не удалось перенести запланированные задачи в WEEEK')
             print(f'Задача {task}: планирование подтверждено в обоих аккаунтах')
         finally: db.close()
