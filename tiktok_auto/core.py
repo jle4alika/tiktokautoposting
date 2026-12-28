@@ -149,6 +149,24 @@ class Store:
         with self.db:
             cur=self.db.execute("UPDATE posts SET status='uncertain',detail=? WHERE task_id=? AND account=? AND status='in_flight'", (detail,str(task),account))
             if cur.rowcount != 1: raise ValueError("Неверный переход статуса")
+    def mark_pre_submit_failure(self, task, account, detail, now):
+        """Record a failure known to have occurred before the submission click."""
+        if now.tzinfo is None: raise ValueError('Время должно содержать часовой пояс')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            cur=self.db.execute("UPDATE posts SET status='uncertain',detail=? WHERE task_id=? AND account=? AND status='in_flight'",('До нажатия планирования: '+detail,str(task),account))
+            if cur.rowcount!=1: raise ValueError('Неверный переход статуса')
+            self.db.execute("INSERT INTO post_audit(task_id,account,event,evidence,created_at) VALUES (?,?,?,?,?)",(str(task),account,'pre_submit_failure',detail,now.astimezone(timezone.utc).isoformat()))
+    def retry_due_pre_submit(self, now, delay=timedelta(minutes=30)):
+        if now.tzinfo is None: raise ValueError('Время должно содержать часовой пояс')
+        candidates=self.db.execute("""SELECT p.task_id,p.account,a.created_at FROM posts p JOIN post_audit a ON a.id=(
+            SELECT MAX(a2.id) FROM post_audit a2 WHERE a2.task_id=p.task_id AND a2.account=p.account AND a2.event='pre_submit_failure')
+            WHERE p.status='uncertain' AND p.detail LIKE 'До нажатия планирования:%'""").fetchall()
+        for row in candidates:
+            if datetime.fromisoformat(row['created_at'])+delay>now.astimezone(timezone.utc):continue
+            try:self.retry_after_verified_absence(row['task_id'],row['account'],'Предыдущая попытка завершилась до нажатия кнопки',now)
+            except ValueError:continue
+            print(f"Задача {row['task_id']}, {row['account']}: повторная проверка разрешена")
     def recover(self):
         with self.db:
             self.db.execute("UPDATE posts SET status='uncertain',detail='Процесс прерван во время загрузки; проверьте TikTok Studio' WHERE status='in_flight'")
@@ -181,6 +199,9 @@ class Store:
             raise ValueError("Нужны статус и идентификатор публикации")
         allowed = ('uncertain',) if status == 'scheduled' else ('uncertain','scheduled')
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            duplicate=self.db.execute('SELECT task_id FROM posts WHERE account=? AND remote_id=? AND task_id<>?',(account,remote_id,str(task))).fetchone()
+            if duplicate: raise ValueError('Идентификатор TikTok уже привязан к другой задаче')
             cur = self.db.execute("UPDATE posts SET status=?,remote_id=?,detail=NULL WHERE task_id=? AND account=? AND status IN (%s)" % ','.join('?'*len(allowed)), (status,remote_id,str(task),account,*allowed))
             if cur.rowcount != 1: raise ValueError("Неверный переход статуса")
     def mark_moved(self, task):

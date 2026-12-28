@@ -218,13 +218,15 @@ def test_worker_blocks_repeat_after_uncertain_result(tmp_path, monkeypatch):
     monkeypatch.setattr(worker.subprocess,'run',fake_run)
     import tiktok_auto.cli as cli_module
     monkeypatch.setattr(cli_module,'client',lambda cfg:SimpleNamespace(close=lambda:None))
-    monkeypatch.setattr(worker,'select_ready_task',lambda api,cfg,rows:'1')
-    cfg={'state_dir':str(root),'times':['08:00','12:00','20:00']}
+    monkeypatch.setattr(worker,'select_ready_task',lambda api,cfg,rows:next((r['task_id'] for r in rows if r['status']=='pending'),None))
+    monkeypatch.setattr(worker,'read_inventory',lambda path:None)
+    monkeypatch.setattr(worker,'reconcile_account',lambda *args:None)
+    monkeypatch.setattr(worker,'choose_safe_slot',lambda db,cfg,task,invs,now:now+timedelta(days=1))
+    cfg={'state_dir':str(root),'times':['08:00','12:00','20:00'],'caption':'test'}
     run(cfg,tmp_path/'config.json')
-    assert commands.count('upload')==2
-    with pytest.raises(ValueError,match='неизвестным результатом'):
-        run(cfg,tmp_path/'config.json')
-    assert commands.count('upload')==2
+    assert commands.count('upload')==1
+    run(cfg,tmp_path/'config.json')
+    assert commands.count('upload')==1
 
 def test_upload_guard_rejects_bad_caption_or_publish_button():
     from types import SimpleNamespace
@@ -301,7 +303,9 @@ def test_worker_stops_before_upload_if_second_account_unavailable(tmp_path, monk
     import tiktok_auto.cli as cli_module
     monkeypatch.setattr(cli_module,'client',lambda cfg:SimpleNamespace(close=lambda:None))
     monkeypatch.setattr(worker,'select_ready_task',lambda api,cfg,rows:'1')
-    with pytest.raises(ValueError,match='account2'): run({'state_dir':str(root),'times':['08:00','12:00','20:00']},tmp_path/'config.json')
+    monkeypatch.setattr(worker,'read_inventory',lambda path:None)
+    monkeypatch.setattr(worker,'reconcile_account',lambda *args:None)
+    with pytest.raises(ValueError,match='account2'): run({'state_dir':str(root),'times':['08:00','12:00','20:00'],'caption':'test'},tmp_path/'config.json')
     assert 'upload' not in commands
     db=Store(root/'queue.sqlite3'); assert {r['status'] for r in db.list()}=={'pending'}; db.close()
 

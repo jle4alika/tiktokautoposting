@@ -164,11 +164,19 @@ def main():
             elif args.command=='upload':
                 rows=[r for r in db.list() if r['task_id']==args.task_id and r['account']==args.account]
                 if len(rows)!=1: raise ValueError('Задача не найдена')
-                row=rows[0]; slot=datetime.fromisoformat(row['slot_utc'])
-                from datetime import timedelta
-                delta=slot-datetime.now(timezone.utc)
-                if not timedelta(minutes=20)<delta<=timedelta(days=10): raise ValueError('Слот вне диапазона библиотеки: 20 минут — 10 дней')
+                row=rows[0]
                 cookie=Path(args.cookies or state(cfg)/'cookies'/f'{args.account}.txt').resolve(strict=True)
+                configured_cookie=(state(cfg)/'cookies'/f'{args.account}.txt').resolve(strict=True)
+                if cookie!=configured_cookie: raise ValueError('Для загрузки используйте настроенную сессию указанного аккаунта')
+                from .studio_inventory import read_inventory
+                from .reconcile import choose_safe_slot
+                inventories={a:read_inventory(state(cfg)/'cookies'/f'{a}.txt') for a in ACCOUNTS}
+                now=datetime.now(timezone.utc)
+                slot=choose_safe_slot(db,cfg,args.task_id,inventories,now)
+                row=next(r for r in db.list() if r['task_id']==args.task_id and r['account']==args.account)
+                from datetime import timedelta
+                delta=slot-now
+                if not timedelta(minutes=20)<delta<=timedelta(days=10): raise ValueError('Слот вне диапазона библиотеки: 20 минут — 10 дней')
                 from .preflight import verify_job
                 api=client(cfg)
                 try: verify_job(api,cfg,row)
@@ -177,12 +185,16 @@ def main():
                 from .login import read_cookies
                 cookies=read_cookies(cookie)
                 started=False
+                submitted=False
+                def on_submit():
+                    nonlocal submitted
+                    submitted=True
                 def on_ready():
                     nonlocal started
                     db.begin_upload(args.task_id,args.account)
                     started=True
                 try:
-                    reported=submit_video(cookies,row['video_path'],cfg['caption'],slot,on_ready=on_ready)
+                    reported=submit_video(cookies,row['video_path'],cfg['caption'],slot,on_ready=on_ready,on_submit=on_submit)
                     detail=('Загрузчик сообщил об успехе' if reported else 'Загрузчик сообщил об ошибке') + '; вручную проверьте TikTok Studio до повторной попытки.'
                 except Exception as exc:
                     if not started:
@@ -191,6 +203,10 @@ def main():
                     reported=False
                     from .studio import StudioFormError
                     reason=str(exc) if isinstance(exc,StudioFormError) else type(exc).__name__
+                    if not submitted:
+                        db.mark_pre_submit_failure(args.task_id,args.account,reason,datetime.now(timezone.utc))
+                        print(f'Планирование не началось: {reason}',file=sys.stderr)
+                        sys.exit(1)
                     detail=f'Загрузка завершилась ошибкой: {reason}; проверьте Studio перед повтором.'
                 db.mark_uncertain(args.task_id,args.account,detail)
                 print(detail)

@@ -150,3 +150,15 @@ def test_wait_for_checks_accepts_content_check_variant(page):
     wait_for_checks(page,timeout_ms=1000)
     page.set_content('<div>Checks</div><div>Content check</div><div>Checking in progress</div>')
     with pytest.raises(ValueError): wait_for_checks(page,timeout_ms=200)
+
+def test_submit_marks_boundary_immediately_before_single_click(page):
+    slot=datetime.fromisoformat('2027-01-02T09:00:00+00:00');set_schedule(page,slot)
+    calls=[]
+    assert submit(page,'Текст\n#тег',slot,on_submit=lambda:calls.append('about-to-submit'))
+    assert calls==['about-to-submit'] and page.evaluate('window.clicked')==1
+
+def test_submit_does_not_mark_boundary_when_guard_fails(page):
+    slot=datetime.fromisoformat('2027-01-02T09:00:00+00:00');set_schedule(page,slot)
+    calls=[]
+    with pytest.raises(ValueError):submit(page,'wrong',slot,on_submit=lambda:calls.append('submitted'))
+    assert not calls and page.evaluate('window.clicked||0')==0

@@ -97,13 +97,14 @@ def prepare_form(page,path,caption,slot):
     if _text(editor.inner_text())!=_text(caption): raise StudioFormError('Описание изменилось')
 
 
-def submit(page,caption,slot,confirmation_timeout_ms=60000):
+def submit(page,caption,slot,confirmation_timeout_ms=60000,on_submit=None):
     _verify_schedule(page,slot)
     editor=page.locator('div[contenteditable="true"][role="combobox"]').first
     if _text(editor.inner_text())!=_text(caption): raise StudioFormError('Описание изменилось')
     button=page.locator('button[data-e2e="post_video_button"]')
     if button.count()!=1 or _text(button.inner_text()).casefold() not in ('schedule','запланировать') or not button.is_enabled():
         raise StudioFormError('Нет однозначной активной кнопки планирования')
+    if on_submit is not None: on_submit()
     button.click(timeout=10000)
     # Any unexpected dialog or timeout remains uncertain; a narrowly identified
     # privacy notice may be accepted only with the account owner's permission.

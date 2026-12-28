@@ -5,6 +5,8 @@ import fcntl
 import subprocess
 import sys
 from .core import ACCOUNTS, Store
+from .studio_inventory import read_inventory
+from .reconcile import reconcile_account, choose_safe_slot
 
 
 def ensure_distinct_cookie_accounts(cookies_by_account):
@@ -49,35 +51,50 @@ def run(cfg, config_path):
         def cli(command,*args):
             return subprocess.run([sys.executable,'-m','tiktok_auto.cli','--config',str(Path(config_path).resolve()),command,*args],check=False).returncode
         if cli('prepare') != 0: raise ValueError('Не удалось подготовить очередь WEEEK')
-        if cli('move-published') != 0: raise ValueError('Не удалось проверить перенос в WEEEK')
         db=Store(root/'queue.sqlite3')
         try:
             db.recover()
-            rows=db.list()
-            if any(row['status'] in ('uncertain','in_flight') for row in rows):
-                raise ValueError('Есть публикация с неизвестным результатом; проверьте TikTok Studio')
-            from .cli import client
-            api=client(cfg)
-            try: task=select_ready_task(api,cfg,rows)
-            finally: api.close()
-            if task is None:
-                print('Нет готовых к загрузке задач'); return
+            db.retry_due_pre_submit(datetime.now(timezone.utc))
             if not all((root/'cookies'/f'{a}.txt').is_file() for a in ACCOUNTS):
                 raise ValueError('Сначала войдите в оба аккаунта TikTok')
             from .login import read_cookies
             cookies_by_account=[read_cookies(root/'cookies'/f'{account}.txt') for account in ACCOUNTS]
             ensure_distinct_cookie_accounts(cookies_by_account)
-            # Check both accounts before either submission to reduce partial batches.
+            # Never infer absence or a daily limit from an incomplete Studio list.
+            inventories={a:read_inventory(root/'cookies'/f'{a}.txt') for a in ACCOUNTS}
+            now=datetime.now(timezone.utc)
+            for account in ACCOUNTS:
+                reconcile_account(db,account,inventories[account],cfg['caption'],now)
+            if cli('move-published') != 0: raise ValueError('Не удалось проверить перенос в WEEEK')
+            rows=db.list()
+            blocked={r['task_id'] for r in rows if r['status'] in ('uncertain','in_flight')}
+            eligible=[r for r in rows if r['task_id'] not in blocked]
+            from .cli import client
+            api=client(cfg)
+            try: task=select_ready_task(api,cfg,eligible)
+            finally: api.close()
+            if task is None:
+                print('Нет готовых к загрузке задач; неоднозначные попытки остаются заблокированы'); return
             for account in ACCOUNTS:
                 if cli('check-tiktok',account) != 0:
                     raise ValueError(f'{account}: TikTok Studio недоступен; отправка не начата')
-            now=datetime.now(timezone.utc)
-            slot=db.replan_if_expired(task,now,cfg['times'])
+            slot=choose_safe_slot(db,cfg,task,inventories,now)
             if slot-now>timedelta(days=10):
                 print('Слот пока за пределами горизонта TikTok'); return
-            for row in rows:
-                if row['task_id']==task and row['status']=='pending':
-                    if cli('upload',task,row['account']) != 0:
-                        raise ValueError('Загрузка завершилась ошибкой; проверьте журнал')
-            print('Проверьте результат обоих аккаунтов в TikTok Studio; повторные попытки заблокированы до проверки.')
+            for account in ACCOUNTS:
+                current=next(r for r in db.list() if r['task_id']==task and r['account']==account)
+                if current['status']!='pending':continue
+                # Refresh both lists before each submission; a manual post may have appeared.
+                inventories={a:read_inventory(root/'cookies'/f'{a}.txt') for a in ACCOUNTS}
+                now=datetime.now(timezone.utc)
+                slot=choose_safe_slot(db,cfg,task,inventories,now)
+                if slot-now>timedelta(days=10):return
+                if cli('upload',task,account) != 0:
+                    raise ValueError('Загрузка завершилась ошибкой; задача заблокирована до проверки')
+                inventory=read_inventory(root/'cookies'/f'{account}.txt')
+                reconcile_account(db,account,inventory,cfg['caption'],datetime.now(timezone.utc))
+                current=next(r for r in db.list() if r['task_id']==task and r['account']==account)
+                if current['status']!='scheduled':
+                    print(f'{account}: ожидание подтверждения Studio; повторная отправка запрещена');return
+            print(f'Задача {task}: планирование подтверждено в обоих аккаунтах')
         finally: db.close()

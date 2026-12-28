@@ -46,7 +46,7 @@ def check_session(cookies, factory=None):
         finally: uploader.close()
 
 
-def submit_video(cookies, path, caption, slot, factory=None, on_ready=None):
+def submit_video(cookies, path, caption, slot, factory=None, on_ready=None, on_submit=None):
     if factory is None:
         from playwright.sync_api import sync_playwright
         from .studio import prepare_form, submit
@@ -68,7 +68,7 @@ def submit_video(cookies, path, caption, slot, factory=None, on_ready=None):
                 if on_ready is not None: on_ready()
                 try:
                     prepare_form(page,path,caption,slot)
-                    return submit(page,caption,slot)
+                    return submit(page,caption,slot,on_submit=on_submit)
                 except Exception:
                     # Keep diagnostics private and never replace the original error.
                     try:
