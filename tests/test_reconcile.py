@@ -64,3 +64,30 @@ def test_known_presubmit_failure_retries_only_after_backoff(tmp_path):
  db.retry_due_pre_submit(NOW+timedelta(minutes=31));assert db.list()[0]['status']=='pending'
  db.begin_upload('1','account1');db.mark_uncertain('1','account1','неизвестный результат после нажатия')
  db.retry_due_pre_submit(NOW+timedelta(hours=1));assert db.list()[0]['status']=='uncertain';db.close()
+
+def test_ready_video_uses_slot_held_by_known_presubmit_failure(tmp_path):
+ db=Store(tmp_path/'db')
+ first=datetime.fromisoformat(db.enqueue('1','1','1','/video',NOW))
+ second=datetime.fromisoformat(db.enqueue('2','2','2','/video',NOW))
+ db.begin_upload('1','account1');db.mark_pre_submit_failure('1','account1','проверка не закончена',NOW)
+ views={a:inventory() for a in ACCOUNTS}
+ assert choose_safe_slot(db,{'times':['08:00','12:00','20:00']},'2',views,NOW)==first
+ slots={r['task_id']:datetime.fromisoformat(r['slot_utc']) for r in db.list()}
+ assert slots=={'1':second,'2':first}
+ db.close()
+
+@pytest.mark.parametrize('state',['unknown','partially_scheduled','external_conflict'])
+def test_earlier_slot_is_not_taken_when_its_safety_is_unproven(tmp_path,state):
+ db=Store(tmp_path/'db')
+ first=datetime.fromisoformat(db.enqueue('1','1','1','/video',NOW))
+ second=datetime.fromisoformat(db.enqueue('2','2','2','/video',NOW))
+ db.begin_upload('1','account1')
+ if state=='unknown':db.mark_uncertain('1','account1','неизвестный результат')
+ elif state=='partially_scheduled':
+  db.mark_uncertain('1','account1','проверить');db.confirm('1','account1','scheduled','100')
+ else:db.mark_pre_submit_failure('1','account1','проверка не закончена',NOW)
+ views={a:inventory() for a in ACCOUNTS}
+ if state=='external_conflict':views['account1']=inventory([post('999',first)])
+ assert choose_safe_slot(db,{'times':['08:00','12:00','20:00']},'2',views,NOW)==second
+ assert {r['task_id']:datetime.fromisoformat(r['slot_utc']) for r in db.list()}=={'1':first,'2':second}
+ db.close()

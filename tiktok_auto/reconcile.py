@@ -1,5 +1,6 @@
 """Conservative matching of local jobs with independently observed Studio items."""
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 from .core import ACCOUNTS, MAX_DAILY_POSTS, MOSCOW
 from .studio_inventory import InventoryError
 
@@ -60,7 +61,45 @@ def choose_safe_slot(db, cfg, task_id, inventories, now):
             if slot in external[a]:return False
             if local_count+sum(x.astimezone(MOSCOW).date()==day for x in external[a])>=MAX_DAILY_POSTS:return False
         return True
-    if available(desired):return desired
+    if available(desired):
+        # A video that failed before the submit click must not keep an earlier
+        # slot idle while another video is ready. Never move a partially sent
+        # job or one whose submission outcome is unknown.
+        if all(r['status']=='pending' and not r['remote_id'] for r in target_rows):
+            grouped={}
+            for row in rows:
+                grouped.setdefault(row['task_id'],[]).append(row)
+            for tid, held_rows in sorted(grouped.items(), key=lambda pair: pair[1][0]['slot_utc']):
+                if tid==str(task_id) or len(held_rows)!=2: continue
+                held=datetime.fromisoformat(held_rows[0]['slot_utc']).astimezone(timezone.utc)
+                if held>=desired or held<=now.astimezone(timezone.utc)+timedelta(minutes=20): continue
+                if any(held in external[a] for a in ACCOUNTS): continue
+                days={held.astimezone(MOSCOW).date(),desired.astimezone(MOSCOW).date()}
+                all_slots=others+[desired]
+                if any(sum(x.astimezone(MOSCOW).date()==day for x in all_slots)+
+                       sum(x.astimezone(MOSCOW).date()==day for x in external[a])>MAX_DAILY_POSTS
+                       for day in days for a in ACCOUNTS): continue
+                with db.db:
+                    db.db.execute('BEGIN IMMEDIATE')
+                    current=db.db.execute('SELECT task_id,slot_utc FROM jobs WHERE task_id IN (?,?)',(tid,str(task_id))).fetchall()
+                    if {r['task_id']:r['slot_utc'] for r in current}!={tid:held_rows[0]['slot_utc'],str(task_id):target['slot_utc']}:
+                        raise ValueError('Очередь изменилась при переносе слота')
+                    posts=db.db.execute('SELECT task_id,account,status,remote_id,detail FROM posts WHERE task_id IN (?,?)',(tid,str(task_id))).fetchall()
+                    by_task={t:[r for r in posts if r['task_id']==t] for t in (tid,str(task_id))}
+                    if any(len(by_task[t])!=2 or {r['account'] for r in by_task[t]}!=set(ACCOUNTS) for t in by_task): continue
+                    if any(r['status']!='pending' or r['remote_id'] for r in by_task[str(task_id)]): continue
+                    blocked=by_task[tid]
+                    if any(r['remote_id'] or (r['status']!='pending' and not (r['status']=='uncertain' and (r['detail'] or '').startswith('До нажатия планирования:'))) for r in blocked): continue
+                    uncertain=[r for r in blocked if r['status']=='uncertain']
+                    if not uncertain: continue
+                    if any(not db.db.execute("SELECT 1 FROM post_audit WHERE task_id=? AND account=? AND event='pre_submit_failure' LIMIT 1",(tid,r['account'])).fetchone() for r in uncertain): continue
+                    temporary='swap-'+uuid4().hex
+                    db.db.execute('UPDATE jobs SET slot_utc=? WHERE task_id=?',(temporary,tid))
+                    db.db.execute('UPDATE jobs SET slot_utc=? WHERE task_id=?',(held_rows[0]['slot_utc'],str(task_id)))
+                    db.db.execute('UPDATE jobs SET slot_utc=? WHERE task_id=?',(target['slot_utc'],tid))
+                print(f'Задача {task_id}: занят более ранний слот; задача {tid} отложена до повтора')
+                return held
+        return desired
     if any(r['status']!='pending' for r in target_rows):
         raise ValueError('Общий слот больше недоступен после начала отправки: нужна проверка')
     clocks=sorted({time.fromisoformat(v) for v in cfg['times']})
