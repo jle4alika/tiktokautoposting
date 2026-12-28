@@ -1,8 +1,8 @@
 from datetime import datetime
 import pytest
-from tiktok_auto.studio import set_schedule,submit,prepare_form
+from tiktok_auto.studio import set_schedule,submit,prepare_form,wait_for_checks
 
-HTML='''<label><input type="radio" name="postSchedule" value="schedule">Schedule</label>
+HTML='''<div>Copyright check</div><div>No issues found</div><label><input type="radio" name="postSchedule" value="schedule">Schedule</label>
 <div id="date" role="combobox" aria-label="Select date" onclick="document.querySelector('.DatePicker__panel').style.display='block'">Dec 31, 2026</div>
 <div id="clock" role="combobox" aria-label="Select time" onclick="document.querySelector('.timepanel').style.display='block'">08:00</div>
 <div class="timezone-select"><input value="(GMT+3) Local Time"></div>
@@ -127,3 +127,19 @@ def test_explicit_consent_accepts_continue_button_on_identified_notice(page,monk
     }""")
     assert submit(page,'Текст\n#тег',slot,confirmation_timeout_ms=1000)
     assert page.evaluate('window.agreed') is True
+
+
+def test_wait_for_checks_requires_completed_checks_and_rejects_issues(page):
+    page.set_content('<div>Copyright check</div><div id="status">Checking in progress</div>')
+    page.evaluate("setTimeout(()=>document.getElementById('status').textContent='No issues found',150)")
+    wait_for_checks(page,timeout_ms=2000)
+    page.locator('#status').inner_text()
+    page.locator('#status').evaluate("el=>el.textContent='Issues found'")
+    with pytest.raises(ValueError,match='проверок без замечаний'):
+        wait_for_checks(page,timeout_ms=200)
+
+def test_wait_for_checks_rejects_one_incomplete_or_failed_check(page):
+    page.set_content('<div>Copyright check</div><div>No issues found</div><div>Checking in progress</div>')
+    with pytest.raises(ValueError): wait_for_checks(page,timeout_ms=200)
+    page.set_content('<div>Copyright check</div><div>No issues found</div><div>Issues found</div>')
+    with pytest.raises(ValueError): wait_for_checks(page,timeout_ms=200)

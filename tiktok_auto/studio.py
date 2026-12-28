@@ -69,6 +69,19 @@ def set_schedule(page,slot):
     _verify_schedule(page,slot)
 
 
+def wait_for_checks(page,timeout_ms=180000):
+    """Never skip TikTok checks or proceed if an issue is reported."""
+    try:
+        page.wait_for_function("""() => {
+            const text=(document.body.innerText || '').toLowerCase();
+            if (!text.includes('copyright check') || /checking in progress/.test(text)) return false;
+            if (!text.includes('no issues found')) return false;
+            return !/issues found/.test(text.replace(/no issues found/g,''));
+        }""",timeout=timeout_ms)
+    except Exception as exc:
+        raise StudioFormError('TikTok не подтвердил завершение проверок без замечаний') from exc
+
+
 def prepare_form(page,path,caption,slot):
     page.locator('input[type=file]').first.set_input_files(str(path))
     editor=page.locator('div[contenteditable="true"][role="combobox"]').first
@@ -79,6 +92,8 @@ def prepare_form(page,path,caption,slot):
     if _text(editor.inner_text())!=_text(caption): raise StudioFormError('Описание не совпадает')
     page.get_by_text(re.compile(r'^Uploaded[（(]')).first.wait_for(state='visible',timeout=120000)
     set_schedule(page,slot)
+    wait_for_checks(page)
+    _verify_schedule(page,slot)
     if _text(editor.inner_text())!=_text(caption): raise StudioFormError('Описание изменилось')
 
 
