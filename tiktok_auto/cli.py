@@ -27,7 +27,7 @@ def main():
     sub.add_parser('queue')
     sub.add_parser('recover')
     sub.add_parser('run',help='Один безопасный проход по очереди')
-    sub.add_parser('move-published',help='Перенести задачи с подтверждёнными публикациями')
+    sub.add_parser('move-published',help='Перенести задачи после подтверждения планирования в обоих аккаунтах')
     sub.add_parser('login-weeek',help='Войти в WEEEK через браузер')
     sub.add_parser('prepare',help='Скачать подтверждённые видео из Готово и добавить в очередь')
     login_cmd=sub.add_parser('login',help='Войти в TikTok в браузере и сохранить сессию')

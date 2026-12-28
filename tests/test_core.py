@@ -33,10 +33,24 @@ def test_state_prevents_duplicate_and_requires_two_confirmations(tmp_path):
     db.confirm('1','account1','published','post1')
     assert not db.ready_to_move('1')
     db.begin_upload('1','account2'); db.mark_uncertain('1','account2','verify')
-    db.confirm('1','account2','scheduled','post2')
     assert not db.ready_to_move('1')
+    db.confirm('1','account2','scheduled','post2')
+    assert db.ready_to_move('1')
+    db.mark_moved('1')
     db.confirm('1','account2','published','post2')
     assert db.ready_to_move('1')
+    db.close()
+
+def test_scheduled_in_both_accounts_is_ready_to_move(tmp_path):
+    db=Store(tmp_path/'db')
+    db.enqueue('1','2','3','/a',datetime.fromisoformat('2026-01-01T00:00:00+00:00'))
+    for account in ('account1','account2'):
+        db.begin_upload('1',account)
+        db.mark_uncertain('1',account,'verify')
+        db.confirm('1',account,'scheduled',account)
+    assert db.ready_to_move('1')
+    db.mark_moved('1')
+    assert all(r['moved'] for r in db.list())
     db.close()
 
 def test_weeek_comment_pagination():

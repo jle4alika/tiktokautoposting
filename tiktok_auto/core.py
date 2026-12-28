@@ -205,12 +205,12 @@ class Store:
             cur = self.db.execute("UPDATE posts SET status=?,remote_id=?,detail=NULL WHERE task_id=? AND account=? AND status IN (%s)" % ','.join('?'*len(allowed)), (status,remote_id,str(task),account,*allowed))
             if cur.rowcount != 1: raise ValueError("Неверный переход статуса")
     def mark_moved(self, task):
-        if not self.ready_to_move(task): raise ValueError("Публикации не подтверждены")
+        if not self.ready_to_move(task): raise ValueError("Планирование в обоих аккаунтах не подтверждено")
         with self.db:
             self.db.execute("UPDATE jobs SET moved=1 WHERE task_id=?",(str(task),))
     def ready_to_move(self, task):
         rows = self.db.execute("SELECT account,status FROM posts WHERE task_id=?",(str(task),)).fetchall()
-        return len(rows)==2 and {r['account'] for r in rows}==set(ACCOUNTS) and all(r['status']=='published' for r in rows)
+        return len(rows)==2 and {r['account'] for r in rows}==set(ACCOUNTS) and all(r['status'] in ('scheduled','published') for r in rows)
 
 def load_config(path):
     with open(path, encoding='utf-8') as f: cfg=json.load(f)
