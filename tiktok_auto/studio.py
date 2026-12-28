@@ -117,9 +117,18 @@ def submit(page,caption,slot,confirmation_timeout_ms=60000):
                 raise StudioFormError('TikTok открыл диалог после нажатия; результат требует проверки')
             if os.environ.get('TIKTOK_FACE_VOICE_CONSENT')!='1':
                 raise StudioFormError('TikTok запросил согласие на обработку информации о лицах и голосах; решение принимает владелец аккаунта')
-            agree=dialog.get_by_role('button',name=re.compile(r'^agree (and|&) continue$',re.I))
-            if consent_clicked or agree.count()!=1 or not agree.is_enabled():
-                raise StudioFormError('Не удалось однозначно подтвердить окно TikTok; результат требует проверки')
+            label=re.compile(r'^(?:i\s+)?agree\s+(?:and|&)\s+continue$',re.I)
+            agree=dialog.get_by_role('button',name=label)
+            if agree.count()!=1:
+                agree=dialog.get_by_text(label,exact=True)
+            if consent_clicked or agree.count()!=1 or not agree.is_visible() or not agree.is_enabled():
+                counts=dialog.evaluate(r'''d => {
+                    const nodes=[...d.querySelectorAll('*')];
+                    return {buttons:nodes.filter(e=>e.tagName==='BUTTON'||e.getAttribute('role')==='button').length,
+                            agree:nodes.filter(e=>/\bagree\b/i.test(e.innerText||'') && (e.innerText||'').length<100).length,
+                            continuations:nodes.filter(e=>/\bcontinue\b/i.test(e.innerText||'') && (e.innerText||'').length<100).length};
+                }''')
+                raise StudioFormError(f'Не удалось однозначно подтвердить окно TikTok (кнопок: {counts["buttons"]}, меток agree: {counts["agree"]}, continue: {counts["continuations"]}); результат требует проверки')
             agree.click(timeout=10000)
             consent_clicked=True
             dialog.wait_for(state='hidden',timeout=15000)

@@ -101,3 +101,16 @@ def test_explicit_consent_does_not_accept_other_dialog(page,monkeypatch):
     with pytest.raises(ValueError,match='открыл диалог'):
         submit(page,'Текст\n#тег',slot,confirmation_timeout_ms=1000)
     assert page.evaluate('window.agreed||false') is False
+
+
+def test_explicit_consent_accepts_unambiguous_nonbutton_label(page,monkeypatch):
+    monkeypatch.setenv('TIKTOK_FACE_VOICE_CONSENT','1')
+    slot=datetime.fromisoformat('2027-01-02T09:00:00+00:00'); set_schedule(page,slot)
+    page.locator('[data-e2e=post_video_button]').evaluate("""el => el.onclick = () => {
+      let d=document.createElement('div'); d.setAttribute('role','dialog');
+      d.innerHTML='<p>Ready to post. Information about faces and voices</p><span>I agree and continue</span>';
+      d.querySelector('span').onclick=()=>{window.agreed=true;d.remove();document.getElementById('result').textContent='Your video has been scheduled'};
+      document.body.appendChild(d);
+    }""")
+    assert submit(page,'Текст\n#тег',slot,confirmation_timeout_ms=1000)
+    assert page.evaluate('window.agreed') is True
