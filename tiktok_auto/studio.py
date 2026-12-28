@@ -79,7 +79,16 @@ def wait_for_checks(page,timeout_ms=180000):
             return !/issues found/.test(text.replace(/no issues found/g,''));
         }""",timeout=timeout_ms)
     except Exception as exc:
-        raise StudioFormError('TikTok не подтвердил завершение проверок без замечаний') from exc
+        try:
+            flags=page.evaluate("""() => {
+              const t=(document.body.innerText||'').toLowerCase();
+              return {copyright:t.includes('copyright check'),content:t.includes('content check'),
+                pending:/checking in progress/.test(t),clear:t.includes('no issues found'),
+                issues:/issues found/.test(t.replace(/no issues found/g,''))};
+            }""")
+            detail=f" (copyright={flags['copyright']}, content={flags['content']}, pending={flags['pending']}, clear={flags['clear']}, issues={flags['issues']})"
+        except Exception: detail=''
+        raise StudioFormError('TikTok не подтвердил завершение проверок без замечаний'+detail) from exc
 
 
 def prepare_form(page,path,caption,slot):
