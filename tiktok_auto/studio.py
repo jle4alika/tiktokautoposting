@@ -2,6 +2,7 @@
 from datetime import datetime
 import calendar
 import re
+import os
 from .core import MOSCOW
 
 
@@ -89,24 +90,39 @@ def submit(page,caption,slot,confirmation_timeout_ms=60000):
     if button.count()!=1 or _text(button.inner_text()).casefold() not in ('schedule','запланировать') or not button.is_enabled():
         raise StudioFormError('Нет однозначной активной кнопки планирования')
     button.click(timeout=10000)
-    # Keep the browser alive until Studio acknowledges the click. A timeout or
-    # a confirmation dialog is ambiguous and must never trigger a retry.
-    try:
+    # Any unexpected dialog or timeout remains uncertain; a narrowly identified
+    # privacy notice may be accepted only with the account owner's permission.
+    consent_clicked=False
+    def wait_result():
         page.wait_for_function("""() => {
             if (location.pathname.startsWith('/tiktokstudio/content')) return true;
             const alerts = document.querySelectorAll('[role="status"], [role="alert"]');
-            return [...alerts].some(e => /your video (has been|is being) scheduled|video scheduled/i.test(e.innerText || ''));
+            if ([...alerts].some(e => /your video (has been|is being) scheduled|video scheduled/i.test(e.innerText || ''))) return true;
+            return [...document.querySelectorAll('[role="dialog"]')].some(e => {
+                const style=getComputedStyle(e); return style.display!=='none' && style.visibility!=='hidden' && e.getClientRects().length>0;
+            });
         }""",timeout=confirmation_timeout_ms)
-    except Exception as exc:
+    while True:
+        try: wait_result()
+        except Exception as exc:
+            raise StudioFormError('TikTok не подтвердил планирование; проверьте Studio вручную') from exc
         dialogs=page.locator('[role=dialog]:visible')
-        consent=False
-        for i in range(dialogs.count()):
-            text=dialogs.nth(i).inner_text().casefold()
-            if 'faces' in text and 'voices' in text and 'agree' in text:
-                consent=True
-                break
-        message=('TikTok запросил согласие на обработку информации о лицах и голосах; решение принимает владелец аккаунта' if consent else
-                 'TikTok открыл диалог после нажатия; результат требует проверки' if dialogs.count() else
-                 'TikTok не подтвердил планирование; проверьте Studio вручную')
-        raise StudioFormError(message) from exc
+        if dialogs.count():
+            if dialogs.count()!=1:
+                raise StudioFormError('TikTok открыл несколько диалогов; результат требует проверки')
+            dialog=dialogs.first
+            text=dialog.inner_text().casefold()
+            consent=('ready to post' in text and 'faces' in text and 'voices' in text and 'agree' in text)
+            if not consent:
+                raise StudioFormError('TikTok открыл диалог после нажатия; результат требует проверки')
+            if os.environ.get('TIKTOK_FACE_VOICE_CONSENT')!='1':
+                raise StudioFormError('TikTok запросил согласие на обработку информации о лицах и голосах; решение принимает владелец аккаунта')
+            agree=dialog.get_by_role('button',name=re.compile(r'^agree (and|&) continue$',re.I))
+            if consent_clicked or agree.count()!=1 or not agree.is_enabled():
+                raise StudioFormError('Не удалось однозначно подтвердить окно TikTok; результат требует проверки')
+            agree.click(timeout=10000)
+            consent_clicked=True
+            dialog.wait_for(state='hidden',timeout=15000)
+            continue
+        break
     return True  # still uncertain until independently reconciled
