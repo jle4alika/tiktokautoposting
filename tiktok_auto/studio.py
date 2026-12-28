@@ -74,7 +74,7 @@ def wait_for_checks(page,timeout_ms=180000):
     try:
         page.wait_for_function("""() => {
             const text=(document.body.innerText || '').toLowerCase();
-            if (!text.includes('copyright check') || /checking in progress/.test(text)) return false;
+            if ((!text.includes('copyright check') && !text.includes('content check')) || /checking in progress/.test(text)) return false;
             if (!text.includes('no issues found')) return false;
             return !/issues found/.test(text.replace(/no issues found/g,''));
         }""",timeout=timeout_ms)

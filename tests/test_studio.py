@@ -143,3 +143,10 @@ def test_wait_for_checks_rejects_one_incomplete_or_failed_check(page):
     with pytest.raises(ValueError): wait_for_checks(page,timeout_ms=200)
     page.set_content('<div>Copyright check</div><div>No issues found</div><div>Issues found</div>')
     with pytest.raises(ValueError): wait_for_checks(page,timeout_ms=200)
+
+
+def test_wait_for_checks_accepts_content_check_variant(page):
+    page.set_content('<div>Checks</div><div>Content check</div><div>No issues found</div>')
+    wait_for_checks(page,timeout_ms=1000)
+    page.set_content('<div>Checks</div><div>Content check</div><div>Checking in progress</div>')
+    with pytest.raises(ValueError): wait_for_checks(page,timeout_ms=200)
